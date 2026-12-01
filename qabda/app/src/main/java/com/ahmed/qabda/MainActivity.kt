@@ -76,10 +76,11 @@ class MainActivity : ComponentActivity() {
         handleIncomingShare(intent)
     }
 
+    @Suppress("DEPRECATION")
     private fun handleIncomingShare(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND) {
             val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                else @Suppress("DEPRECATION") (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
+                else (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
             uri?.let { persistImage(it) }
         }
     }
