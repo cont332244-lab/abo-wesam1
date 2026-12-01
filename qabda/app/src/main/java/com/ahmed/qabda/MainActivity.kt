@@ -138,6 +138,7 @@ fun QabdaHome(
     }
     SideEffect { registerStatus { message ->
         status = message
+        if (message.contains("وصلت صورة") || message.contains("تم تجهيز") || message.contains("تم اختيار الصورة")) selected = true
         if (message.contains("تعمل") || message.contains("اتصل الهاتف")) enabled = true
         if (message.contains("تعذر بدء الخدمة")) enabled = false
     } }
