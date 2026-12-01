@@ -89,6 +89,12 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("qabda", MODE_PRIVATE).edit().putString("selected_image", uri.toString()).apply()
     }
 
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[Manifest.permission.CAMERA] == true) {
+            ContextCompat.startForegroundService(this, Intent(this, QabdaCameraService::class.java).setAction(QabdaCameraService.ACTION_START))
+        }
+    }
+
     private fun requestAndStart() {
         val permissions = mutableListOf(Manifest.permission.CAMERA)
         if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -101,14 +107,6 @@ class MainActivity : ComponentActivity() {
         }
         if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
         permissionLauncher.launch(permissions.toTypedArray())
-    }
-
-    private val permissionLauncher by lazy {
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-            if (result[Manifest.permission.CAMERA] == true) {
-                ContextCompat.startForegroundService(this, Intent(this, QabdaCameraService::class.java).setAction(QabdaCameraService.ACTION_START))
-            }
-        }
     }
 }
 
