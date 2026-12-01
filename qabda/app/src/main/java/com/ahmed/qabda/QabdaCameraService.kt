@@ -3,7 +3,6 @@ package com.ahmed.qabda
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.Service
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -44,11 +43,11 @@ class QabdaCameraService : LifecycleService() {
     private var handLandmarker: HandLandmarker? = null
     private var lastGestureAt = 0L
     private var lastGesture = ""
-    private lateinit var connections: ConnectionsClient
+    private var connections: ConnectionsClient? = null
     private var connectedEndpoint: String? = null
     private val endpoints = linkedSetOf<String>()
     private val receivedPayloads = mutableMapOf<Long, Payload>()
-    private var receiveArmed = false
+    @Volatile private var receiveArmed = false
     private var pendingReceivedFile: File? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -96,13 +95,11 @@ class QabdaCameraService : LifecycleService() {
     private fun startCamera() {
         val options = HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
-            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setRunningMode(RunningMode.VIDEO)
             .setNumHands(1)
             .setMinHandDetectionConfidence(0.55f)
             .setMinHandPresenceConfidence(0.55f)
             .setMinTrackingConfidence(0.5f)
-            .setResultListener { result, _ -> onHandResult(result) }
-            .setErrorListener { error -> sendStatus("خطأ في تحليل اليد: ${error.message}") }
             .build()
         handLandmarker = HandLandmarker.createFromOptions(this, options)
         val providerFuture = ProcessCameraProvider.getInstance(this)
@@ -122,8 +119,11 @@ class QabdaCameraService : LifecycleService() {
                             val processing = ImageProcessingOptions.builder()
                                 .setRotationDegrees(proxy.imageInfo.rotationDegrees)
                                 .build()
-                            handLandmarker?.detectAsync(mpImage, processing, SystemClock.uptimeMillis())
-                        } catch (_: Exception) {
+                            val timestamp = SystemClock.uptimeMillis()
+                            val result = handLandmarker?.detectForVideo(mpImage, timestamp, processing)
+                            if (result != null) onHandResult(result)
+                        } catch (e: Exception) {
+                            sendStatus("تعذر تحليل إطار الكاميرا: ${e.localizedMessage}")
                         } finally {
                             proxy.close()
                         }
@@ -175,7 +175,7 @@ class QabdaCameraService : LifecycleService() {
     private fun onFist() {
         val raw = getSharedPreferences("qabda", MODE_PRIVATE).getString("selected_image", null)
         if (raw.isNullOrBlank()) {
-            sendStatus("رصدنا قبضة اليد. اختر صورة أولاً لإرسالها")
+            sendStatus("رصدنا قبضة اليد. شارك صورة إلى قبضة أو اختر صورة أولاً")
             return
         }
         val endpoint = connectedEndpoint
@@ -192,7 +192,7 @@ class QabdaCameraService : LifecycleService() {
                         file.outputStream().use { output -> stream.copyTo(output) }
                     }
                 }
-                connections.sendPayload(endpoint, Payload.fromFile(file))
+                connections?.sendPayload(endpoint, Payload.fromFile(file))
                 sendStatus("تم إرسال الصورة إلى الهاتف المتصل")
             } catch (e: Exception) {
                 sendStatus("فشل إرسال الصورة: ${e.localizedMessage}")
@@ -207,18 +207,26 @@ class QabdaCameraService : LifecycleService() {
     }
 
     private fun startNearby() {
+        val client = connections ?: return
         val strategy = Strategy.P2P_POINT_TO_POINT
         val advertising = AdvertisingOptions.Builder().setStrategy(strategy).build()
         val discovery = DiscoveryOptions.Builder().setStrategy(strategy).build()
-        connections.startAdvertising("QABDA-${Build.MODEL}", SERVICE_ID, connectionLifecycle, advertising)
-        connections.startDiscovery(SERVICE_ID, endpointDiscovery, discovery)
+        client.startAdvertising("QABDA-${Build.MODEL}", SERVICE_ID, connectionLifecycle, advertising)
+            .addOnFailureListener { sendStatus("تعذر إعلان الهاتف القريب: ${it.localizedMessage}") }
+        client.startDiscovery(SERVICE_ID, endpointDiscovery, discovery)
+            .addOnFailureListener { sendStatus("تعذر البحث عن الهاتف الآخر: ${it.localizedMessage}") }
     }
 
     private val endpointDiscovery = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            val client = connections ?: return
             if (connectedEndpoint == null && !endpoints.contains(endpointId)) {
                 endpoints.add(endpointId)
-                connections.requestConnection("QABDA-${Build.MODEL}", endpointId, connectionLifecycle)
+                client.requestConnection("QABDA-${Build.MODEL}", endpointId, connectionLifecycle)
+                    .addOnFailureListener {
+                        endpoints.remove(endpointId)
+                        sendStatus("تعذر طلب الاتصال بالهاتف القريب: ${it.localizedMessage}")
+                    }
             }
         }
         override fun onEndpointLost(endpointId: String) { endpoints.remove(endpointId) }
@@ -226,12 +234,13 @@ class QabdaCameraService : LifecycleService() {
 
     private val connectionLifecycle = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
-            connections.acceptConnection(endpointId, payloadCallback)
+            connections?.acceptConnection(endpointId, payloadCallback)
+                ?.addOnFailureListener { sendStatus("تعذر قبول اتصال الهاتف الآخر") }
         }
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             if (result.status.isSuccess()) {
                 connectedEndpoint = endpointId
-                sendStatus("اتصل الهاتف القريب بنجاح: ${result.status.statusCode}")
+                sendStatus("اتصل الهاتف القريب بنجاح")
             } else {
                 endpoints.remove(endpointId)
                 sendStatus("تعذر إنشاء الاتصال. أعد المحاولة")
@@ -291,9 +300,9 @@ class QabdaCameraService : LifecycleService() {
         try {
             cameraProvider?.unbindAll()
             handLandmarker?.close()
-            connections.stopAdvertising()
-            connections.stopDiscovery()
-            connectedEndpoint?.let { connections.disconnectFromEndpoint(it) }
+            connections?.stopAdvertising()
+            connections?.stopDiscovery()
+            connectedEndpoint?.let { connections?.disconnectFromEndpoint(it) }
         } catch (_: Exception) {}
         cameraExecutor.shutdown()
         super.onDestroy()
