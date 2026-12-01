@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         handleIncomingShare(intent)
         setContent {
             QabdaHome(
+                hasImage = { !getSharedPreferences("qabda", MODE_PRIVATE).getString("selected_image", null).isNullOrBlank() },
                 onStart = { requestAndStart() },
                 onStop = { stopService(Intent(this, QabdaCameraService::class.java).setAction(QabdaCameraService.ACTION_STOP)) },
                 onImage = { uri -> persistImage(uri) },
@@ -78,10 +79,14 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun handleIncomingShare(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
             val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 else (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
-            uri?.let { persistImage(it) }
+            uri?.let { persistImage(it); statusCallback?.invoke("وصلت صورة من الاستديو وأصبحت جاهزة للإرسال بالقبضة") }
+        } else if (intent?.action == Intent.ACTION_SEND_MULTIPLE && intent.type?.startsWith("image/") == true) {
+            val uris = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else (intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
+            uris?.firstOrNull()?.let { persistImage(it); statusCallback?.invoke("تم تجهيز أول صورة من الصور المحددة للإرسال") }
         }
     }
 
@@ -93,6 +98,8 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result[Manifest.permission.CAMERA] == true) {
             ContextCompat.startForegroundService(this, Intent(this, QabdaCameraService::class.java).setAction(QabdaCameraService.ACTION_START))
+        } else {
+            statusCallback?.invoke("يلزم السماح بالكاميرا لتشغيل اكتشاف الإيماءات")
         }
     }
 
@@ -113,14 +120,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun QabdaHome(
+    hasImage: () -> Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onImage: (Uri) -> Unit,
     registerStatus: (((String) -> Unit) -> Unit)
 ) {
     var enabled by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("اختر صورة، ثم فعّل قبضة على الهاتفين") }
+    var selected by remember { mutableStateOf(hasImage()) }
+    var status by remember { mutableStateOf("اختر صورة أو شاركها إلى قبضة، ثم فعّل الخدمة على الهاتفين") }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             onImage(uri)
@@ -128,7 +136,11 @@ fun QabdaHome(
             status = "تم اختيار الصورة. اقبض يدك لإرسالها بعد اتصال الهاتفين"
         }
     }
-    SideEffect { registerStatus { status = it; if (it.contains("تعمل")) enabled = true } }
+    SideEffect { registerStatus { message ->
+        status = message
+        if (message.contains("تعمل") || message.contains("اتصل الهاتف")) enabled = true
+        if (message.contains("تعذر بدء الخدمة")) enabled = false
+    } }
     val infinite = rememberInfiniteTransition(label = "glow")
     val pulse by infinite.animateFloat(0.94f, 1.06f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse")
     MaterialTheme(colorScheme = darkColorScheme(primary = Cyan, secondary = Gold, background = Night)) {
@@ -159,7 +171,7 @@ fun QabdaHome(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Image, null, tint = Cyan)
                             Spacer(Modifier.width(9.dp))
-                            Text(if (selected) "الصورة جاهزة للإرسال" else "اختر صورة من الاستديو", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(if (selected) "الصورة جاهزة للإرسال" else "اختر صورة من الاستديو أو شاركها إلى قبضة", color = Color.White, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.AddPhotoAlternate, null, tint = if (selected) Color(0xFF42E695) else Gold)
                         }
@@ -189,7 +201,16 @@ fun QabdaHome(
                         Spacer(Modifier.height(8.dp))
                         Text(status, color = Color(0xFFB8C9DB), fontSize = 12.sp)
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = { if (enabled) onStop() else onStart(); enabled = !enabled }, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = if (enabled) Color(0xFF174B57) else Color(0xFF087CA8)), shape = RoundedCornerShape(16.dp)) {
+                        Button(onClick = {
+                            if (enabled) {
+                                onStop()
+                                enabled = false
+                                status = "تم طلب إيقاف الخدمة"
+                            } else {
+                                status = "جارٍ طلب الأذونات وتشغيل الكاميرا والاتصال..."
+                                onStart()
+                            }
+                        }, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = if (enabled) Color(0xFF174B57) else Color(0xFF087CA8)), shape = RoundedCornerShape(16.dp)) {
                             Icon(if (enabled) Icons.Rounded.Stop else Icons.Rounded.Wifi, null)
                             Spacer(Modifier.width(8.dp))
                             Text(if (enabled) "إيقاف قبضة" else "تفعيل قبضة", fontWeight = FontWeight.Bold)
