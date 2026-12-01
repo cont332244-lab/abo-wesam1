@@ -252,7 +252,7 @@ class QabdaCameraService : LifecycleService() {
             if (update.status == PayloadTransferUpdate.Status.SUCCESS) {
                 val payload = receivedPayloads.remove(update.payloadId) ?: return
                 try {
-                    val file = payload.asFile().asJavaFile()
+                    val file = payload.asFile().asJavaFile() ?: throw IllegalStateException("ملف الصورة المستلمة غير متاح")
                     if (receiveArmed) saveToGallery(file) else {
                         pendingReceivedFile = File(cacheDir, "qabda-received-${System.currentTimeMillis()}.jpg")
                         file.copyTo(pendingReceivedFile!!, overwrite = true)
