@@ -188,7 +188,9 @@ class QabdaCameraService : LifecycleService() {
                 val source = Uri.parse(raw)
                 val file = File(cacheDir, "qabda-send-${System.currentTimeMillis()}.jpg")
                 contentResolver.openInputStream(source).use { input ->
-                    requireNotNull(input) { "تعذر قراءة الصورة المحددة" }.copyTo(file.outputStream())
+                    requireNotNull(input) { "تعذر قراءة الصورة المحددة" }.let { stream ->
+                        file.outputStream().use { output -> stream.copyTo(output) }
+                    }
                 }
                 connections.sendPayload(endpoint, Payload.fromFile(file))
                 sendStatus("تم إرسال الصورة إلى الهاتف المتصل")
