@@ -1,6 +1,7 @@
 package com.ahmed.qabda
 
 import android.app.Notification
+import android.app.Service
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ContentValues
@@ -120,7 +121,7 @@ class QabdaCameraService : LifecycleService() {
                                 .setRotationDegrees(proxy.imageInfo.rotationDegrees)
                                 .build()
                             val timestamp = SystemClock.uptimeMillis()
-                            val result = handLandmarker?.detectForVideo(mpImage, timestamp, processing)
+                            val result = handLandmarker?.detectForVideo(mpImage, processing, timestamp)
                             if (result != null) onHandResult(result)
                         } catch (e: Exception) {
                             sendStatus("تعذر تحليل إطار الكاميرا: ${e.localizedMessage}")
